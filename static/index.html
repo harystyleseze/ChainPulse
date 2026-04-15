@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ChainPulse</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: { extend: { colors: { brand: { 400: '#818cf8', 500: '#6366f1', 600: '#4f46e5' } } } }
+        }
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace; }
+        .signal-card { transition: all 0.15s ease; }
+        .signal-card:hover { transform: translateY(-2px); }
+        /* Level-specific glow shadows */
+        .glow-strong-buy { box-shadow: 0 0 20px rgba(16, 185, 129, 0.15), 0 0 40px rgba(16, 185, 129, 0.05); }
+        .glow-strong-buy:hover { box-shadow: 0 0 25px rgba(16, 185, 129, 0.25), 0 0 50px rgba(16, 185, 129, 0.08); }
+        .glow-buy { box-shadow: 0 0 20px rgba(59, 130, 246, 0.12), 0 0 40px rgba(59, 130, 246, 0.04); }
+        .glow-buy:hover { box-shadow: 0 0 25px rgba(59, 130, 246, 0.2); }
+        .glow-rejected { box-shadow: 0 0 20px rgba(239, 68, 68, 0.12), 0 0 40px rgba(239, 68, 68, 0.04); }
+        .glow-rejected:hover { box-shadow: 0 0 25px rgba(239, 68, 68, 0.2); }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        .fade-in { animation: fadeIn 0.3s ease forwards; }
+        .pnl-pos { color: #22c55e; }
+        .pnl-neg { color: #ef4444; }
+        .skeleton { background: linear-gradient(90deg, #1f2937 25%, #374151 50%, #1f2937 75%); background-size: 200% 100%; animation: shimmer 1.5s infinite; }
+        @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+        .score-bar { transition: width 0.5s ease; }
+        @keyframes slideDown { from { opacity:0; transform:translateY(-100%); } to { opacity:1; transform:translateY(0); } }
+        .toast { animation: slideDown 0.3s ease forwards; }
+        .toast-exit { animation: slideDown 0.3s ease reverse forwards; }
+        @keyframes livePulse { 0%,100% { opacity:1; box-shadow: 0 0 4px rgba(16,185,129,0.6); } 50% { opacity:0.5; box-shadow: 0 0 8px rgba(16,185,129,0.3); } }
+        .live-dot { animation: livePulse 2s ease-in-out infinite; }
+        .factor-bar { transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1); }
+    </style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+
+<!-- Toast container -->
+<div id="toast-container" class="fixed top-4 right-4 z-[60] space-y-2 max-w-sm"></div>
+
+<!-- Header -->
+<header class="border-b border-gray-800 bg-gray-950/80 backdrop-blur-sm sticky top-0 z-40 px-6 py-3">
+    <div class="max-w-7xl mx-auto flex items-center justify-between">
+        <div class="flex items-center gap-3">
+            <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-brand-500 to-purple-600 flex items-center justify-center font-bold text-sm shadow-lg shadow-brand-500/20">CP</div>
+            <div>
+                <h1 class="text-lg font-bold leading-tight">ChainPulse</h1>
+                <span class="text-[10px] text-gray-500 leading-tight">Multi-Chain DeFi Intelligence</span>
+            </div>
+        </div>
+        <div class="flex items-center gap-4 text-xs">
+            <span id="scanner-indicator" class="flex items-center gap-1.5 text-gray-500">
+                <span class="w-1.5 h-1.5 rounded-full bg-gray-600"></span>
+                <span>Scanner idle</span>
+            </span>
+            <span class="text-gray-700">|</span>
+            <span id="status-dot" class="flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-yellow-500 animate-pulse"></span>
+                <span class="text-gray-400">Connecting</span>
+            </span>
+            <span id="status-plan" class="text-gray-500 hidden sm:inline"></span>
+            <span id="status-counts" class="text-gray-500 hidden sm:inline"></span>
+        </div>
+    </div>
+</header>
+
+<!-- Main -->
+<main class="max-w-7xl mx-auto px-4 sm:px-6 py-5">
+    <!-- Error banner -->
+    <div id="error-banner" class="hidden mb-4 bg-red-900/30 border border-red-800 rounded-lg px-4 py-3 text-sm text-red-300 flex items-center justify-between">
+        <span id="error-message">Error loading data</span>
+        <button id="error-dismiss" class="text-red-400 hover:text-red-200 ml-4 font-bold">&times;</button>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <!-- Signal Feed -->
+        <div class="lg:col-span-2 space-y-3">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <h2 class="text-base font-semibold">Signals</h2>
+                    <span id="signal-count" class="text-xs text-gray-500 bg-gray-800 px-2 py-0.5 rounded-full">0</span>
+                </div>
+                <div id="filter-buttons" class="flex gap-1.5"></div>
+            </div>
+            <div id="signals-container" class="space-y-2.5"></div>
+        </div>
+
+        <!-- Right Column -->
+        <div class="space-y-5">
+            <!-- Positions -->
+            <div>
+                <div class="flex items-center gap-2 mb-2.5">
+                    <h2 class="text-base font-semibold">Positions</h2>
+                    <span id="position-count" class="text-xs text-gray-500 bg-gray-800 px-2 py-0.5 rounded-full">0</span>
+                </div>
+                <div id="positions-container" class="space-y-2"></div>
+            </div>
+
+            <!-- Trades -->
+            <div>
+                <div class="flex items-center gap-2 mb-2.5">
+                    <h2 class="text-base font-semibold">Trades</h2>
+                    <span id="trade-count" class="text-xs text-gray-500 bg-gray-800 px-2 py-0.5 rounded-full">0</span>
+                </div>
+                <div id="trades-container" class="space-y-2"></div>
+            </div>
+
+            <!-- System -->
+            <div>
+                <h2 class="text-base font-semibold mb-2.5">System</h2>
+                <div id="system-container" class="bg-gray-900/60 rounded-lg p-3.5 text-xs space-y-1.5 border border-gray-800/50"></div>
+            </div>
+        </div>
+    </div>
+</main>
+
+<!-- Detail Modal -->
+<div id="modal-overlay" class="fixed inset-0 bg-black/70 backdrop-blur-sm hidden z-50 items-center justify-center p-4">
+    <div class="bg-gray-900 rounded-xl max-w-lg w-full max-h-[85vh] overflow-y-auto p-5 border border-gray-700 shadow-2xl">
+        <div class="flex justify-between items-center mb-4">
+            <h3 id="modal-title" class="text-lg font-bold"></h3>
+            <button id="modal-close-btn" class="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
+        </div>
+        <div id="modal-body"></div>
+    </div>
+</div>
+
+<!-- Trade Confirmation Modal -->
+<div id="trade-overlay" class="fixed inset-0 bg-black/80 backdrop-blur-sm hidden z-[55] items-center justify-center p-4">
+    <div class="bg-gray-900 rounded-xl max-w-md w-full p-5 border border-gray-700 shadow-2xl">
+        <div class="flex justify-between items-center mb-4">
+            <h3 class="text-base font-bold flex items-center gap-2">
+                <span class="w-6 h-6 rounded bg-emerald-600 flex items-center justify-center text-xs font-bold text-white">$</span>
+                Confirm Trade
+            </h3>
+            <button id="trade-close-btn" class="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
+        </div>
+        <div id="trade-body">
+            <div class="text-center py-6">
+                <div class="skeleton h-4 w-32 rounded mx-auto mb-2"></div>
+                <div class="skeleton h-4 w-48 rounded mx-auto"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+// All data comes from our own backend API. No external user input is rendered.
+const EXPLORER_TX = { bsc:'https://bscscan.com/tx/', eth:'https://etherscan.io/tx/', base:'https://basescan.org/tx/', solana:'https://solscan.io/tx/' };
+const LEVEL = {
+    STRONG_BUY: { bg:'bg-emerald-950/60', border:'border-emerald-800/70', badge:'bg-emerald-600', text:'Strong Buy', barColor:'bg-emerald-500', glow:'glow-strong-buy' },
+    BUY:        { bg:'bg-blue-950/50', border:'border-blue-800/60', badge:'bg-blue-600', text:'Buy', barColor:'bg-blue-500', glow:'glow-buy' },
+    WATCH:      { bg:'bg-gray-900/60', border:'border-gray-700/60', badge:'bg-gray-600', text:'Watch', barColor:'bg-gray-500', glow:'' },
+    SKIP:       { bg:'bg-gray-900/40', border:'border-gray-800/40', badge:'bg-gray-700', text:'Skip', barColor:'bg-gray-600', glow:'' },
+    REJECTED:   { bg:'bg-red-950/40', border:'border-red-900/60', badge:'bg-red-700', text:'Rejected', barColor:'bg-red-600', glow:'glow-rejected' },
+};
+
+let allSignals = [], currentFilter = 'all', isLoading = true;
+
+// ── Formatters ────────────────────────────────────────────
+function fmtUSD(n){ n=Number(n)||0; if(!n) return '$0'; if(Math.abs(n)>=1e9) return '$'+(n/1e9).toFixed(2)+'B'; if(Math.abs(n)>=1e6) return '$'+(n/1e6).toFixed(2)+'M'; if(Math.abs(n)>=1e3) return '$'+(n/1e3).toFixed(1)+'K'; return '$'+n.toFixed(2); }
+function fmtPct(n){ n=Number(n)||0; return (n>0?'+':'')+n.toFixed(2)+'%'; }
+function fmtPrice(n){ n=Number(n)||0; if(!n) return '$0'; if(n>=1) return '$'+n.toFixed(4); if(n>=0.001) return '$'+n.toFixed(6); return '$'+n.toExponential(3); }
+function shortAddr(a){ return (!a||a.length<=16)?a||'':a.slice(0,6)+'...'+a.slice(-4); }
+function timeAgo(iso){ if(!iso) return ''; const s=Math.floor((Date.now()-new Date(iso).getTime())/1000); if(s<60) return s+'s ago'; if(s<3600) return Math.floor(s/60)+'m ago'; if(s<86400) return Math.floor(s/3600)+'h ago'; return Math.floor(s/86400)+'d ago'; }
+function chainLabel(c){ const m={solana:'SOL',bsc:'BSC',eth:'ETH',base:'BASE',polygon:'MATIC',arbitrum:'ARB',avalanche:'AVAX',optimism:'OP'}; return m[(c||'').toLowerCase()]||(c||'').toUpperCase(); }
+function chainColor(c){ const m={solana:'text-purple-400 bg-purple-900/30 border-purple-800/40',bsc:'text-yellow-400 bg-yellow-900/30 border-yellow-800/40',eth:'text-blue-400 bg-blue-900/30 border-blue-800/40',base:'text-sky-400 bg-sky-900/30 border-sky-800/40'}; return m[(c||'').toLowerCase()]||'text-gray-400 bg-gray-800 border-gray-700/40'; }
+
+// ── DOM helpers ───────────────────────────────────────────
+function el(tag, cls, txt){ const e=document.createElement(tag); if(cls) e.className=cls; if(txt!==undefined) e.textContent=String(txt); return e; }
+
+// ── Toast ─────────────────────────────────────────────────
+function showToast(message, type) {
+    const colors = { success:'bg-emerald-900 border-emerald-700 text-emerald-200', error:'bg-red-900 border-red-700 text-red-200', info:'bg-gray-800 border-gray-600 text-gray-200' };
+    const t = el('div', `toast px-4 py-2.5 rounded-lg border text-sm shadow-lg ${colors[type]||colors.info}`, message);
+    document.getElementById('toast-container').appendChild(t);
+    setTimeout(()=>{ t.classList.add('toast-exit'); setTimeout(()=>t.remove(), 300); }, 4000);
+}
+
+// ── Error banner ──────────────────────────────────────────
+function showError(msg){ document.getElementById('error-message').textContent=msg; document.getElementById('error-banner').classList.remove('hidden'); }
+function hideError(){ document.getElementById('error-banner').classList.add('hidden'); }
+document.getElementById('error-dismiss').addEventListener('click', hideError);
+
+// ── Loading skeletons ─────────────────────────────────────
+function buildSkeleton(count) {
+    const frag = document.createDocumentFragment();
+    for (let i=0; i<count; i++) {
+        const card = el('div', 'rounded-lg p-4 border border-gray-800/40 space-y-3');
+        const r1 = el('div', 'flex items-center justify-between');
+        r1.appendChild(el('div', 'skeleton h-5 w-24 rounded'));
+        r1.appendChild(el('div', 'skeleton h-5 w-16 rounded'));
+        card.appendChild(r1);
+        const r2 = el('div', 'flex gap-4');
+        for(let j=0;j<4;j++) r2.appendChild(el('div','skeleton h-8 w-16 rounded'));
+        card.appendChild(r2);
+        frag.appendChild(card);
+    }
+    return frag;
+}
+
+function showSignalLoading() {
+    const c = document.getElementById('signals-container');
+    c.textContent = '';
+    c.appendChild(buildSkeleton(4));
+}
+
+function buildEmptyState(icon, title, subtitle) {
+    const wrap = el('div', 'text-center py-10');
+    wrap.appendChild(el('div', 'text-3xl mb-2 opacity-30', icon));
+    wrap.appendChild(el('p', 'text-gray-500 text-sm', title));
+    if(subtitle) wrap.appendChild(el('p', 'text-gray-600 text-xs mt-1', subtitle));
+    return wrap;
+}
+
+// ── Score bar ─────────────────────────────────────────────
+function buildScoreBar(score, level) {
+    const style = LEVEL[level] || LEVEL.SKIP;
+    const wrap = el('div', 'w-full bg-gray-800 rounded-full h-1.5 mt-1.5');
+    const bar = el('div', `score-bar ${style.barColor} h-1.5 rounded-full`);
+    bar.style.width = Math.min(score, 100) + '%';
+    wrap.appendChild(bar);
+    return wrap;
+}
+
+// ── Signal Card ───────────────────────────────────────────
+function buildSignalCard(s) {
+    const style = LEVEL[s.level] || LEVEL.SKIP;
+    const card = el('div', `signal-card fade-in ${style.bg} border ${style.border} ${style.glow} rounded-lg p-3.5 cursor-pointer`);
+    card.addEventListener('click', () => showDetail(s));
+
+    // Row 1: badge + symbol + chain + level
+    const r1 = el('div', 'flex items-center justify-between mb-1');
+    const left = el('div', 'flex items-center gap-2');
+    left.appendChild(el('span', `w-8 h-5 flex items-center justify-center rounded text-[10px] font-bold text-white ${style.badge}`, s.score));
+    const nameWrap = el('div');
+    nameWrap.appendChild(el('span', 'font-semibold text-sm', s.symbol || shortAddr(s.address)));
+    const chainBadge = el('span', `ml-1.5 text-[10px] px-1.5 py-0.5 rounded border ${chainColor(s.chain)}`, chainLabel(s.chain));
+    nameWrap.appendChild(chainBadge);
+    left.appendChild(nameWrap);
+    r1.appendChild(left);
+    const levelBadge = el('span', `px-2 py-0.5 rounded text-[10px] font-medium ${style.badge} text-white`, style.text);
+    r1.appendChild(levelBadge);
+    card.appendChild(r1);
+
+    // Score bar
+    card.appendChild(buildScoreBar(s.score, s.level));
+
+    // Row 2: metrics
+    const grid = el('div', 'grid grid-cols-4 gap-2 text-[11px] text-gray-400 mt-2.5');
+    const pctCls = (s.price_change_24h||0)>=0?'pnl-pos':'pnl-neg';
+    [['Price', fmtPrice(s.price_usd), 'text-gray-200'],['24h', fmtPct(s.price_change_24h), pctCls],
+     ['TVL', fmtUSD(s.tvl), 'text-gray-200'],['Risk', s.risk_level||'N/A', s.risk_level==='LOW'?'text-emerald-400':s.risk_level==='HIGH'?'text-red-400':'text-gray-200']
+    ].forEach(([label, val, cls]) => {
+        const cell = el('div');
+        cell.appendChild(el('span', 'block text-gray-600 text-[10px]', label));
+        cell.appendChild(el('span', cls, val));
+        grid.appendChild(cell);
+    });
+    card.appendChild(grid);
+
+    if (s.rejection_reason) {
+        const rej = el('div', 'mt-2 text-[11px] text-red-400/80 flex items-center gap-1');
+        rej.appendChild(el('span', '', '\u2718'));
+        rej.appendChild(el('span', '', s.rejection_reason));
+        card.appendChild(rej);
+    }
+
+    // Outcome badge + timestamp row
+    const footer = el('div', 'flex items-center justify-between mt-2');
+    const outcomeWrap = el('div', 'flex items-center gap-1.5');
+    if (s.outcome_1h === 'win') {
+        outcomeWrap.appendChild(el('span', 'text-[9px] px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-400 border border-emerald-800/50', '1h WIN'));
+    } else if (s.outcome_1h === 'loss') {
+        outcomeWrap.appendChild(el('span', 'text-[9px] px-1.5 py-0.5 rounded bg-red-900/60 text-red-400 border border-red-800/50', '1h LOSS'));
+    }
+    if (s.outcome_24h === 'win') {
+        outcomeWrap.appendChild(el('span', 'text-[9px] px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-400 border border-emerald-800/50', '24h WIN'));
+    } else if (s.outcome_24h === 'loss') {
+        outcomeWrap.appendChild(el('span', 'text-[9px] px-1.5 py-0.5 rounded bg-red-900/60 text-red-400 border border-red-800/50', '24h LOSS'));
+    }
+    footer.appendChild(outcomeWrap);
+    if (s.created_at) footer.appendChild(el('span', 'text-[10px] text-gray-600', timeAgo(s.created_at)));
+    card.appendChild(footer);
+
+    return card;
+}
+
+// ── Position Card ─────────────────────────────────────────
+function buildPositionCard(p) {
+    const card = el('div', 'bg-gray-900/60 rounded-lg p-3 border border-gray-800/50');
+    const r1 = el('div', 'flex justify-between items-center');
+    r1.appendChild(el('span', 'font-semibold text-sm', p.symbol || shortAddr(p.token_address)));
+    const pnl = Number(p.unrealized_pnl_pct)||0;
+    const cls = pnl >= 0 ? 'pnl-pos' : 'pnl-neg';
+    const arrow = pnl >= 0 ? '\u25B2' : '\u25BC';
+    r1.appendChild(el('span', `text-sm font-medium ${cls}`, `${arrow} ${fmtPct(pnl)}`));
+    card.appendChild(r1);
+    const r2 = el('div', 'flex justify-between text-[11px] text-gray-500 mt-1');
+    r2.appendChild(el('span', '', (p.chain||'').toUpperCase()));
+    r2.appendChild(el('span', '', `${fmtPrice(p.entry_price_usd)} \u2192 ${fmtPrice(p.current_price_usd)}`));
+    card.appendChild(r2);
+    return card;
+}
+
+// ── Trade Card ────────────────────────────────────────────
+function buildTradeCard(t) {
+    const card = el('div', 'bg-gray-900/60 rounded-lg p-2.5 border border-gray-800/50 text-[11px]');
+    const r1 = el('div', 'flex justify-between items-center');
+    const sideEl = el('span', 'font-semibold');
+    sideEl.textContent = `${(t.side||'').toUpperCase()} ${t.symbol || shortAddr(t.token_address)}`;
+    r1.appendChild(sideEl);
+    const sc = t.status==='confirmed'?'text-emerald-400':t.status==='error'?'text-red-400':'text-yellow-400';
+    const statusDot = el('span', `flex items-center gap-1 ${sc}`);
+    statusDot.appendChild(el('span', `w-1.5 h-1.5 rounded-full ${t.status==='confirmed'?'bg-emerald-400':t.status==='error'?'bg-red-400':'bg-yellow-400'}`));
+    statusDot.appendChild(el('span', '', t.status));
+    r1.appendChild(statusDot);
+    card.appendChild(r1);
+    const r2 = el('div', 'text-gray-500 mt-1 flex items-center gap-2');
+    r2.appendChild(el('span', '', (t.chain||'').toUpperCase()));
+    if (t.tx_hash && EXPLORER_TX[t.chain]) {
+        const a = document.createElement('a');
+        a.href = EXPLORER_TX[t.chain]+t.tx_hash; a.target='_blank'; a.rel='noopener';
+        a.className='text-brand-400 hover:underline'; a.textContent=shortAddr(t.tx_hash);
+        r2.appendChild(a);
+    }
+    if (t.created_at) r2.appendChild(el('span', 'ml-auto text-gray-600', timeAgo(t.created_at)));
+    card.appendChild(r2);
+    return card;
+}
+
+// ── Detail Modal ──────────────────────────────────────────
+function showDetail(s) {
+    const aveLink = s.ave_pro_link || `https://pro.ave.ai/token/${s.address}-${s.chain}`;
+    document.getElementById('modal-title').textContent = `${s.symbol||'Token'} (${(s.chain||'').toUpperCase()})`;
+    const body = document.getElementById('modal-body');
+    body.textContent = '';
+
+    const w = el('div', 'space-y-3.5 text-sm');
+
+    // Score + Price row
+    const top = el('div', 'grid grid-cols-2 gap-3');
+    const sBox = el('div', 'bg-gray-800/80 rounded-lg p-3');
+    sBox.appendChild(el('div', 'text-gray-500 text-[10px] uppercase tracking-wider', 'Score'));
+    sBox.appendChild(el('div', 'text-2xl font-bold mt-0.5', s.score+'/100'));
+    sBox.appendChild(buildScoreBar(s.score, s.level));
+    const lvl = el('span', `text-[10px] mt-2 inline-block px-2 py-0.5 rounded text-white ${(LEVEL[s.level]||{}).badge||''}`, s.level);
+    sBox.appendChild(lvl);
+    top.appendChild(sBox);
+
+    const pBox = el('div', 'bg-gray-800/80 rounded-lg p-3');
+    pBox.appendChild(el('div', 'text-gray-500 text-[10px] uppercase tracking-wider', 'Price'));
+    pBox.appendChild(el('div', 'text-lg font-semibold mt-0.5', fmtPrice(s.price_usd)));
+    const pctCls = (s.price_change_24h||0)>=0?'pnl-pos':'pnl-neg';
+    pBox.appendChild(el('div', `text-xs ${pctCls}`, fmtPct(s.price_change_24h)+' (24h)'));
+    top.appendChild(pBox);
+    w.appendChild(top);
+
+    // Metrics row
+    const mg = el('div', 'grid grid-cols-3 gap-2.5 text-xs');
+    [['TVL',fmtUSD(s.tvl)],['MCap',fmtUSD(s.mcap)],['Vol 24h',fmtUSD(s.volume_24h)]].forEach(([l,v])=>{
+        const b=el('div','bg-gray-800/60 rounded-lg p-2.5'); b.appendChild(el('div','text-gray-500 text-[10px]',l)); b.appendChild(el('div','font-semibold mt-0.5',v)); mg.appendChild(b);
+    });
+    w.appendChild(mg);
+
+    // Safety section
+    const sf = el('div', 'bg-gray-800/60 rounded-lg p-3');
+    sf.appendChild(el('div', 'text-gray-500 text-[10px] uppercase tracking-wider mb-2', 'Safety Analysis'));
+    const sg = el('div', 'grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs');
+    const riskColor = s.risk_level==='LOW'?'text-emerald-400':s.risk_level==='HIGH'||s.risk_level==='CRITICAL'?'text-red-400':'text-yellow-400';
+    [['Risk Level', s.risk_level, riskColor],['Honeypot', s.honeypot?'YES':'No', s.honeypot?'text-red-400':'text-emerald-400'],
+     ['Buy Tax', (s.buy_tax||0)+'%', s.buy_tax>5?'text-yellow-400':''],['Sell Tax', (s.sell_tax||0)+'%', s.sell_tax>5?'text-yellow-400':''],
+     ['Top 10 Holders', (s.top10_concentration||0).toFixed(1)+'%', s.top10_concentration>50?'text-yellow-400':''],['Holder Count', String(s.holder_count||0), '']
+    ].forEach(([l,v,c])=>{
+        const row=el('div','flex justify-between'); row.appendChild(el('span','text-gray-500',l)); row.appendChild(el('span',`font-medium ${c}`,v)); sg.appendChild(row);
+    });
+    sf.appendChild(sg);
+    w.appendChild(sf);
+
+    // Factor score bars (parse from reasons)
+    const fb = el('div','bg-gray-800/60 rounded-lg p-3');
+    fb.appendChild(el('div','text-gray-500 text-[10px] uppercase tracking-wider mb-3','Score Breakdown'));
+    const factors = [
+        {name:'Safety', max:30, color:'bg-emerald-500'},
+        {name:'Holders', max:20, color:'bg-blue-500'},
+        {name:'Momentum', max:25, color:'bg-purple-500'},
+        {name:'Liquidity', max:25, color:'bg-cyan-500'},
+    ];
+    factors.forEach(f => {
+        // Extract points from reasons like "Safety: LOW (24pts)"
+        let pts = 0;
+        if (s.reasons) {
+            const match = s.reasons.find(r => r.startsWith(f.name + ':'));
+            if (match) {
+                const m = match.match(/\((\d+)pts\)/);
+                if (m) pts = parseInt(m[1]);
+            }
+        }
+        const pct = Math.round(pts / f.max * 100);
+        const barColor = pct >= 70 ? f.color : pct >= 40 ? 'bg-yellow-500' : 'bg-red-500';
+
+        const row = el('div', 'mb-2');
+        const header = el('div', 'flex justify-between text-[10px] mb-0.5');
+        header.appendChild(el('span', 'text-gray-400', f.name));
+        header.appendChild(el('span', 'text-gray-300', pts + '/' + f.max));
+        row.appendChild(header);
+        const track = el('div', 'w-full bg-gray-700/50 rounded-full h-1.5');
+        const bar = el('div', `factor-bar ${barColor} h-1.5 rounded-full`);
+        bar.style.width = pct + '%';
+        track.appendChild(bar);
+        row.appendChild(track);
+        fb.appendChild(row);
+    });
+    w.appendChild(fb);
+
+    // Text reasons (collapsible detail)
+    if (s.reasons&&s.reasons.length) {
+        const rb = el('div','bg-gray-800/40 rounded-lg p-2.5');
+        rb.appendChild(el('div','text-gray-600 text-[9px] uppercase tracking-wider mb-1','Detail'));
+        const ul=document.createElement('ul'); ul.className='text-[10px] space-y-0.5 text-gray-500';
+        s.reasons.forEach(r=>{ ul.appendChild(el('li','',r)); });
+        rb.appendChild(ul); w.appendChild(rb);
+    }
+
+    if (s.rejection_reason) {
+        const rj=el('div','bg-red-950/40 border border-red-900/50 rounded-lg p-3 text-red-300 text-xs flex items-center gap-2');
+        rj.appendChild(el('span','text-base','\u26A0'));
+        rj.appendChild(el('span','',s.rejection_reason));
+        w.appendChild(rj);
+    }
+
+    // Actions
+    const acts = el('div','flex gap-2 text-xs');
+    const aBtn = document.createElement('a');
+    aBtn.href=aveLink; aBtn.target='_blank'; aBtn.rel='noopener';
+    aBtn.className='flex-1 text-center bg-brand-600 hover:bg-brand-500 text-white rounded-lg py-2.5 font-medium transition-colors';
+    aBtn.textContent='View on AVE Pro';
+    acts.appendChild(aBtn);
+    if (s.level==='STRONG_BUY'||s.level==='BUY') {
+        const tBtn = el('button','flex-1 text-center bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg py-2.5 font-medium transition-colors','Trade');
+        tBtn.addEventListener('click', () => triggerTrade(s.id, tBtn));
+        acts.appendChild(tBtn);
+    }
+    w.appendChild(acts);
+
+    w.appendChild(el('div','text-[10px] text-gray-600 break-all mt-1','Contract: '+s.address));
+    body.appendChild(w);
+
+    document.getElementById('modal-overlay').classList.remove('hidden');
+    document.getElementById('modal-overlay').style.display='flex';
+}
+
+function closeModal(){
+    document.getElementById('modal-overlay').classList.add('hidden');
+    document.getElementById('modal-overlay').style.display='';
+}
+document.getElementById('modal-overlay').addEventListener('click', function(e){ if(e.target===this) closeModal(); });
+document.getElementById('modal-close-btn').addEventListener('click', closeModal);
+
+// ── Trade Confirmation Modal ──────────────────────────────
+let _pendingTradeSignalId = null;
+
+function openTradeOverlay(){ document.getElementById('trade-overlay').classList.remove('hidden'); document.getElementById('trade-overlay').style.display='flex'; }
+function closeTradeOverlay(){ document.getElementById('trade-overlay').classList.add('hidden'); document.getElementById('trade-overlay').style.display=''; _pendingTradeSignalId=null; }
+document.getElementById('trade-overlay').addEventListener('click', function(e){ if(e.target===this) closeTradeOverlay(); });
+document.getElementById('trade-close-btn').addEventListener('click', closeTradeOverlay);
+
+async function triggerTrade(signalId, btn) {
+    _pendingTradeSignalId = signalId;
+    closeModal(); // close detail modal
+    openTradeOverlay();
+
+    const body = document.getElementById('trade-body');
+    body.textContent = '';
+
+    // Loading state
+    const loading = el('div', 'text-center py-6');
+    const spinner = el('div', 'text-brand-400 text-sm animate-pulse', 'Fetching quote...');
+    loading.appendChild(spinner);
+    body.appendChild(loading);
+
+    // Fetch quote preview
+    try {
+        const resp = await fetch('/api/quote', {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({signal_id: signalId}),
+        });
+        const data = await resp.json();
+        if (data.error) {
+            body.textContent = '';
+            const errBox = el('div', 'space-y-4');
+            errBox.appendChild(el('div', 'bg-red-950/40 border border-red-900/50 rounded-lg p-4 text-red-300 text-sm', data.error));
+            const closeBtn = el('button', 'w-full mt-2 py-2.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm transition-colors', 'Close');
+            closeBtn.addEventListener('click', closeTradeOverlay);
+            errBox.appendChild(closeBtn);
+            body.appendChild(errBox);
+            return;
+        }
+        renderTradeConfirmation(data.data);
+    } catch (err) {
+        body.textContent = '';
+        body.appendChild(el('div', 'bg-red-950/40 border border-red-900/50 rounded-lg p-4 text-red-300 text-sm', 'Network error: ' + err.message));
+    }
+}
+
+function renderTradeConfirmation(quoteData) {
+    const body = document.getElementById('trade-body');
+    body.textContent = '';
+
+    const signal = quoteData.signal || {};
+    const quote = quoteData.quote || {};
+    const rules = quoteData.auto_sell_rules || [];
+    const w = el('div', 'space-y-3');
+
+    // Warning banner
+    const warn = el('div', 'bg-yellow-950/40 border border-yellow-800/50 rounded-lg p-3 text-yellow-300 text-xs flex items-center gap-2');
+    warn.appendChild(el('span', 'text-base', '\u26A0'));
+    warn.appendChild(el('span', '', 'This is a REAL mainnet transaction. Funds will be spent.'));
+    w.appendChild(warn);
+
+    // Token info
+    const tokenRow = el('div', 'bg-gray-800/60 rounded-lg p-3');
+    const tokenHeader = el('div', 'flex items-center justify-between mb-2');
+    tokenHeader.appendChild(el('span', 'font-semibold text-sm', (signal.symbol || '?') + ' / ' + chainLabel(signal.chain)));
+    const lvlStyle = LEVEL[signal.level] || LEVEL.WATCH;
+    tokenHeader.appendChild(el('span', `text-[10px] px-2 py-0.5 rounded ${lvlStyle.badge} text-white`, 'Score: ' + (signal.score || '?')));
+    tokenRow.appendChild(tokenHeader);
+    const priceRow = el('div', 'text-xs text-gray-400');
+    priceRow.appendChild(el('span', '', 'Price: ' + fmtPrice(signal.price_usd)));
+    priceRow.appendChild(el('span', 'mx-2 text-gray-600', '|'));
+    priceRow.appendChild(el('span', '', 'TVL: ' + fmtUSD(signal.tvl)));
+    tokenRow.appendChild(priceRow);
+    w.appendChild(tokenRow);
+
+    // Trade details
+    const details = el('div', 'bg-gray-800/60 rounded-lg p-3 space-y-2 text-xs');
+    details.appendChild(el('div', 'text-gray-500 text-[10px] uppercase tracking-wider mb-1', 'Order Details'));
+    [
+        ['Action', 'BUY'],
+        ['Amount', quoteData.in_amount_human || '?'],
+        ['Estimated Output', quote.estimateOut ? (Number(quote.estimateOut).toLocaleString() + ' tokens') : 'Calculating...'],
+        ['Slippage', '5% (auto-adjusted)'],
+        ['MEV Protection', 'Enabled'],
+        ['Chain', chainLabel(quoteData.chain)],
+    ].forEach(([label, value]) => {
+        const row = el('div', 'flex justify-between');
+        row.appendChild(el('span', 'text-gray-500', label));
+        row.appendChild(el('span', 'text-gray-200 font-medium', value));
+        details.appendChild(row);
+    });
+    w.appendChild(details);
+
+    // Auto-sell protection
+    const protect = el('div', 'bg-emerald-950/30 border border-emerald-900/40 rounded-lg p-3 text-xs');
+    protect.appendChild(el('div', 'text-emerald-400 text-[10px] uppercase tracking-wider mb-2 font-medium', 'Auto-Sell Protection (Mandatory)'));
+    const ruleLabels = { '-2500': 'Stop-Loss -25%', '5000': 'Take-Profit +50%', '10000': 'Take-Profit +100%' };
+    rules.forEach(r => {
+        const row = el('div', 'flex justify-between text-gray-400 mb-0.5');
+        if (r.type === 'trailing') {
+            row.appendChild(el('span', '', 'Trailing Stop'));
+            row.appendChild(el('span', 'text-emerald-400', (Number(r.priceChange)/100).toFixed(0) + '% drawdown \u2192 sell ' + (Number(r.sellRatio)/100).toFixed(0) + '%'));
+        } else {
+            const pct = Number(r.priceChange) / 100;
+            const label = ruleLabels[r.priceChange] || (pct > 0 ? '+' : '') + pct.toFixed(0) + '%';
+            row.appendChild(el('span', '', label));
+            row.appendChild(el('span', 'text-emerald-400', 'Sell ' + (Number(r.sellRatio)/100).toFixed(0) + '%'));
+        }
+        protect.appendChild(row);
+    });
+    w.appendChild(protect);
+
+    // Wallet status
+    if (!quoteData.wallet_configured) {
+        const noWallet = el('div', 'bg-red-950/40 border border-red-900/50 rounded-lg p-3 text-red-300 text-xs');
+        noWallet.appendChild(el('span', '', 'Proxy wallet not configured. Set PROXY_WALLET_ASSETS_ID in .env to enable trading.'));
+        w.appendChild(noWallet);
+    }
+
+    // Action buttons
+    const actions = el('div', 'flex gap-2 mt-1');
+    const cancelBtn = el('button', 'flex-1 py-2.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm transition-colors font-medium', 'Cancel');
+    cancelBtn.addEventListener('click', closeTradeOverlay);
+    actions.appendChild(cancelBtn);
+
+    if (quoteData.wallet_configured) {
+        const execBtn = el('button', 'flex-1 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm transition-colors font-medium', 'Execute Trade');
+        execBtn.addEventListener('click', () => executeTrade(execBtn));
+        actions.appendChild(execBtn);
+    }
+    w.appendChild(actions);
+
+    body.appendChild(w);
+}
+
+async function executeTrade(btn) {
+    if (!_pendingTradeSignalId) return;
+    btn.textContent = 'Executing...';
+    btn.disabled = true;
+    btn.classList.add('opacity-50', 'cursor-not-allowed');
+
+    try {
+        const resp = await fetch('/api/trade', {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({signal_id: _pendingTradeSignalId}),
+        });
+        const data = await resp.json();
+        if (data.error) {
+            showToast('Trade failed: ' + data.error, 'error');
+            btn.textContent = 'Execute Trade';
+            btn.disabled = false;
+            btn.classList.remove('opacity-50', 'cursor-not-allowed');
+        } else {
+            // Show success state in the modal
+            const body = document.getElementById('trade-body');
+            body.textContent = '';
+            const success = el('div', 'text-center py-4 space-y-3');
+            success.appendChild(el('div', 'text-3xl', '\u2705'));
+            success.appendChild(el('div', 'text-emerald-400 font-semibold', 'Trade Submitted'));
+            if (data.data?.order_id) {
+                success.appendChild(el('div', 'text-xs text-gray-400', 'Order: ' + data.data.order_id));
+            }
+            if (data.data?.confirmed) {
+                success.appendChild(el('div', 'text-xs text-emerald-400', 'Status: Confirmed'));
+            } else {
+                success.appendChild(el('div', 'text-xs text-yellow-400', 'Status: Pending confirmation...'));
+            }
+            const doneBtn = el('button', 'mt-3 w-full py-2.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm transition-colors', 'Done');
+            doneBtn.addEventListener('click', () => { closeTradeOverlay(); loadTrades(); loadPositions(); });
+            success.appendChild(doneBtn);
+            body.appendChild(success);
+            showToast('Trade submitted successfully', 'success');
+        }
+    } catch (err) {
+        showToast('Trade error: ' + err.message, 'error');
+        btn.textContent = 'Execute Trade';
+        btn.disabled = false;
+        btn.classList.remove('opacity-50', 'cursor-not-allowed');
+    }
+}
+
+// ── Render ────────────────────────────────────────────────
+function renderSignals() {
+    const c=document.getElementById('signals-container');
+    c.textContent='';
+    const filtered = currentFilter==='all' ? allSignals : allSignals.filter(s=>s.level===currentFilter);
+    document.getElementById('signal-count').textContent = String(filtered.length);
+    if(isLoading){ c.appendChild(buildSkeleton(4)); return; }
+    if(!filtered.length){ c.appendChild(buildEmptyState('\uD83D\uDD0D','No signals yet','Scanner is discovering tokens across chains...')); return; }
+    filtered.forEach(s => c.appendChild(buildSignalCard(s)));
+}
+
+function renderPositions(positions) {
+    const c=document.getElementById('positions-container');
+    c.textContent='';
+    document.getElementById('position-count').textContent = String((positions||[]).length);
+    if(!positions||!positions.length){ c.appendChild(buildEmptyState('\uD83D\uDCC8','No active positions','Positions appear after executing trades')); return; }
+    positions.forEach(p => c.appendChild(buildPositionCard(p)));
+}
+
+function renderTrades(trades) {
+    const c=document.getElementById('trades-container');
+    c.textContent='';
+    document.getElementById('trade-count').textContent = String((trades||[]).length);
+    if(!trades||!trades.length){ c.appendChild(buildEmptyState('\uD83D\uDCCB','No trades yet','Execute a trade from the signal feed')); return; }
+    trades.slice(0,10).forEach(t => c.appendChild(buildTradeCard(t)));
+}
+
+// ── Filters ───────────────────────────────────────────────
+function initFilters(){
+    const c=document.getElementById('filter-buttons');
+    const filters = [['all','All'],['STRONG_BUY','Strong Buy'],['BUY','Buy'],['WATCH','Watch'],['REJECTED','Rejected']];
+    filters.forEach(([key,label])=>{
+        const btn=el('button','px-2.5 py-1 rounded text-[11px] transition-colors',label);
+        btn.dataset.filter=key;
+        btn.addEventListener('click',()=>{
+            currentFilter=key;
+            c.querySelectorAll('button').forEach(b=>{
+                const active = b.dataset.filter===key;
+                b.className = `px-2.5 py-1 rounded text-[11px] transition-colors ${active?'bg-brand-600 text-white':'bg-gray-800/60 text-gray-400 hover:bg-gray-700'}`;
+            });
+            renderSignals();
+        });
+        btn.className = `px-2.5 py-1 rounded text-[11px] transition-colors ${key==='all'?'bg-brand-600 text-white':'bg-gray-800/60 text-gray-400 hover:bg-gray-700'}`;
+        c.appendChild(btn);
+    });
+}
+
+// ── Data loading ──────────────────────────────────────────
+let loadErrors = 0;
+
+async function loadSignals(){
+    try { const r=await fetch('/api/signals?limit=100'); if(!r.ok) throw new Error('HTTP '+r.status); const d=await r.json(); allSignals=d.data||[]; isLoading=false; renderSignals(); loadErrors=0; hideError(); }
+    catch(e){ loadErrors++; if(loadErrors>2) showError('Cannot reach server. Is ChainPulse running?'); console.error(e); }
+}
+async function loadPositions(){
+    try { const r=await fetch('/api/positions'); if(!r.ok) throw new Error('HTTP '+r.status); const d=await r.json(); renderPositions(d.data||[]); } catch(e){ console.error(e); }
+}
+async function loadTrades(){
+    try { const r=await fetch('/api/trades?limit=20'); if(!r.ok) throw new Error('HTTP '+r.status); const d=await r.json(); renderTrades(d.data||[]); } catch(e){ console.error(e); }
+}
+async function loadStatus(){
+    try {
+        const r=await fetch('/api/status'); if(!r.ok) throw new Error('HTTP '+r.status); const d=await r.json();
+        document.getElementById('status-plan').textContent='Plan: '+d.api_plan;
+        const t = d.telemetry||{};
+        document.getElementById('status-counts').textContent=(t.unique_endpoints||0)+' endpoints | '+(t.total_calls||0)+' calls';
+        const sys=document.getElementById('system-container');
+        sys.textContent='';
+
+        // API Telemetry section (top, highlighted)
+        if (t.total_calls > 0) {
+            const telBox = el('div', 'mb-2 pb-2 border-b border-gray-800/50');
+            telBox.appendChild(el('div','text-gray-500 text-[10px] uppercase tracking-wider mb-1.5','AVE API Telemetry'));
+            const telGrid = el('div', 'grid grid-cols-4 gap-2 text-center');
+            [
+                [String(t.unique_endpoints||0), 'Endpoints', 'text-brand-400'],
+                [String(t.total_calls||0), 'Calls', 'text-emerald-400'],
+                [(t.avg_latency_ms||0)+'ms', 'Avg Latency', 'text-cyan-400'],
+                [String(t.errors||0), 'Errors', t.errors>0?'text-red-400':'text-gray-400'],
+            ].forEach(([val,label,cls])=>{
+                const cell = el('div');
+                cell.appendChild(el('div', `text-sm font-bold ${cls}`, val));
+                cell.appendChild(el('div', 'text-[9px] text-gray-600', label));
+                telGrid.appendChild(cell);
+            });
+            telBox.appendChild(telGrid);
+            sys.appendChild(telBox);
+        }
+
+        // General info
+        [['Plan',d.api_plan],['Chains',d.scan_chains.join(', ')],['Auto-trade',d.auto_trade_enabled?'Enabled':'Disabled'],
+         ['Wallet',d.proxy_wallet==='not configured'?'Not set':String(d.proxy_wallet).slice(0,12)+'...'],
+         ['Signals',d.stats.total_signals],['Trades',d.stats.total_trades],['Positions',d.stats.active_positions]].forEach(([l,v])=>{
+            const row=el('div','flex justify-between'); row.appendChild(el('span','text-gray-500',l)); row.appendChild(el('span','text-gray-300',String(v))); sys.appendChild(row);
+        });
+
+        // Safety thresholds
+        const sep=el('div','mt-2 pt-2 border-t border-gray-800/50');
+        sep.appendChild(el('div','text-gray-500 text-[10px] uppercase tracking-wider mb-1.5','Safety Thresholds'));
+        [['Max Tax',d.safety_thresholds.max_tax_pct+'%'],['Max Top10',d.safety_thresholds.max_top10_pct+'%'],['Min TVL','$'+Number(d.safety_thresholds.min_tvl_usd).toLocaleString()]].forEach(([l,v])=>{
+            const row=el('div','flex justify-between'); row.appendChild(el('span','text-gray-500',l)); row.appendChild(el('span','text-gray-300',v)); sep.appendChild(row);
+        });
+        sys.appendChild(sep);
+    } catch(e){ console.error(e); }
+}
+
+// ── SSE ───────────────────────────────────────────────────
+function setStatus(color, text){
+    const dot=document.getElementById('status-dot'); dot.textContent='';
+    const circle = el('span',`w-2 h-2 rounded-full ${color}`);
+    if (color.includes('emerald')) circle.classList.add('live-dot');
+    dot.appendChild(circle);
+    dot.appendChild(el('span','text-gray-400',text));
+}
+
+function setScannerActive(active){
+    const si=document.getElementById('scanner-indicator'); si.textContent='';
+    if(active){
+        si.appendChild(el('span','w-1.5 h-1.5 rounded-full bg-brand-500 animate-pulse'));
+        si.appendChild(el('span','text-brand-400','Scanning'));
+    } else {
+        si.appendChild(el('span','w-1.5 h-1.5 rounded-full bg-gray-600'));
+        si.appendChild(el('span','text-gray-500','Scanner idle'));
+    }
+}
+
+let scannerTimeout;
+function connectSSE(){
+    const es=new EventSource('/api/events');
+    es.onopen=()=> setStatus('bg-emerald-500','Live');
+    es.onmessage=(e)=>{
+        try {
+            const ev=JSON.parse(e.data);
+            if(ev.type==='signal_new'&&ev.signal){
+                allSignals.unshift(ev.signal); if(allSignals.length>200) allSignals.pop();
+                isLoading=false; renderSignals();
+                setScannerActive(true); clearTimeout(scannerTimeout); scannerTimeout=setTimeout(()=>setScannerActive(false),5000);
+                const lvl=ev.signal.level; const sym=ev.signal.symbol||'Token';
+                if(lvl==='STRONG_BUY') showToast(`Strong Buy: ${sym} (score ${ev.signal.score})`,'success');
+            }
+            else if(ev.type==='positions_update'){ renderPositions(ev.positions||[]); }
+            else if(ev.type==='trade_executed'){ showToast('Trade executed: '+(ev.order_id||''),'success'); loadTrades(); loadPositions(); }
+        } catch(err){ console.error('SSE:',err); }
+    };
+    es.onerror=()=>{ setStatus('bg-red-500','Disconnected'); setTimeout(connectSSE,5000); };
+}
+
+// ── Init ──────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded',()=>{
+    showSignalLoading();
+    initFilters();
+    loadSignals(); loadPositions(); loadTrades(); loadStatus();
+    connectSSE();
+    setInterval(loadStatus,30000);
+    setInterval(()=>{ loadSignals(); loadPositions(); loadTrades(); },60000);
+});
+</script>
+</body>
+</html>
